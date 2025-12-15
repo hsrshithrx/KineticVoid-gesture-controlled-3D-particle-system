@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Kinetic Void - Interactive</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #050505; font-family: 'Segoe UI', sans-serif; }
+        canvas { display: block; }
+        
+        /* Camera Preview */
+        #video-container {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            width: 160px;
+            height: 120px;
+            border: 2px solid rgba(255, 255, 255, 0.3);
+            border-radius: 10px;
+            overflow: hidden;
+            z-index: 10;
+            box-shadow: 0 0 15px rgba(0,0,0,0.8);
+            opacity: 0.8;
+            transform: scaleX(-1); /* Mirror preview */
+        }
+        
+        #input_video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        /* UI Overlay */
+        #ui {
+            position: absolute;
+            top: 15px;
+            left: 15px;
+            color: white;
+            z-index: 10;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 15px;
+            border-radius: 10px;
+            backdrop-filter: blur(4px);
+            border: 1px solid rgba(255,255,255,0.1);
+            min-width: 160px;
+            user-select: none;
+        }
+        
+        /* Updated Title Style */
+        h1 { 
+            margin: 0 0 5px 0; 
+            font-size: 1.2rem; 
+            text-transform: uppercase; 
+            letter-spacing: 2px; 
+            color: #00ffff; 
+            text-shadow: 0 0 10px rgba(0, 255, 255, 0.5);
+        }
+        
+        .stat-row { font-size: 0.8rem; margin-bottom: 3px; color: #ddd; font-family: monospace;}
+        .highlight { color: #ffff00; font-weight: bold; }
+        
+        #fs-btn {
+            margin-top: 10px;
+            background: rgba(0, 255, 255, 0.2);
+            border: 1px solid #00ffff;
+            color: #00ffff;
+            padding: 5px 10px;
+            cursor: pointer;
+            font-size: 0.7rem;
+            width: 100%;
+            border-radius: 4px;
+            transition: background 0.3s;
+        }
+        #fs-btn:hover { background: rgba(0, 255, 255, 0.4); }
+
+        .gesture-list { margin-top: 10px; font-size: 0.75rem; line-height: 1.5; color: #aaa; }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <h1>Kinetic Void</h1>
+        <div class="stat-row">State: <span id="shape-name" class="highlight">Initializing...</span></div>
+        <div class="stat-row">Fingers: <span id="finger-count">0</span></div>
+        
+        <button id="fs-btn">⛶ FULLSCREEN (Press F)</button>
+
+        <div class="gesture-list">
+            <div>✊ 0: Black Hole</div>
+            <div>☝️ 1: Sphere</div>
+            <div>✌️ 2: DNA Helix</div>
+            <div>🤟 3: Pyramid</div>
+            <div>🖖 4: Torus</div>
+            <div>🖐 5: Galaxy</div>
+            <div>👆 L-Shape: Atom</div>
+            <div>🤙 Shaka: Hourglass</div>
+            <div>🤘 Rock: Heart</div>
+        </div>
+    </div>
+
+    <div id="video-container">
+        <video id="input_video" autoplay playsinline></video>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <script type="module">
+        import * as THREE from 'three';
+
+        // --- Config ---
+        const PARTICLE_COUNT = 30000;
+        const PARTICLE_SIZE = 0.15;
+        const MORPH_SPEED = 0.08;
+
+        // --- Globals ---
+        let scene, camera, renderer, particles;
+        let currentShape = 'sphere';
+        let handPosition = new THREE.Vector3(0, 0, 0);
+        let time = 0;
+        
+        const shapes = {
+            sphere: [], dna: [], pyramid: [], torus: [], galaxy: [], heart: [], collapse: [], hourglass: [], atom: []
+        };
+
+        // --- Init ---
+        initThree();
+        generateShapes();
+        initMediaPipe();
+        setupFullscreen();
+        animate();
+
+        function setupFullscreen() {
+            const toggle = () => {
+                if (!document.fullscreenElement) {
+                    document.documentElement.requestFullscreen().catch(err => {
+                        console.log(`Error attempting to enable fullscreen: ${err.message}`);
+                    });
+                } else {
+                    if (document.exitFullscreen) {
+                        document.exitFullscreen();
+                    }
+                }
+            };
+
+            // Button Click
+            const btn = document.getElementById('fs-btn');
+            btn.addEventListener('click', toggle);
+
+            // Shortcut Key 'F'
+            window.addEventListener('keydown', (e) => {
+                if (e.key === 'f' || e.key === 'F') {
+                    toggle();
+                }
+            });
+        }
+
+        function initThree() {
+            scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0x050505, 0.02);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.z = 50; 
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            document.body.appendChild(renderer.domElement);
+
+            const geometry = new THREE.BufferGeometry();
+            const positions = new Float32Array(PARTICLE_COUNT * 3);
+            const colors = new Float32Array(PARTICLE_COUNT * 3);
+
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                positions[i*3] = (Math.random()-0.5)*150;
+                positions[i*3+1] = (Math.random()-0.5)*150;
+                positions[i*3+2] = (Math.random()-0.5)*150;
+                colors[i*3] = 1; colors[i*3+1] = 1; colors[i*3+2] = 1;
+            }
+
+            geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+            geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+            const material = new THREE.PointsMaterial({
+                size: PARTICLE_SIZE, vertexColors: true, blending: THREE.AdditiveBlending,
+                depthWrite: false, transparent: true, opacity: 0.9
+            });
+
+            particles = new THREE.Points(geometry, material);
+            scene.add(particles);
+
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+        }
+
+        function generateShapes() {
+            const randn = () => Math.sqrt(-2 * Math.log(Math.random())) * Math.cos(2 * Math.PI * Math.random());
+            
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                // Collapse
+                shapes.collapse.push(0, 0, 0);
+                
+                // Sphere
+                const theta = Math.random() * Math.PI * 2;
+                const phi = Math.acos((Math.random() * 2) - 1);
+                const r = 20; 
+                shapes.sphere.push(r * Math.sin(phi) * Math.cos(theta), r * Math.sin(phi) * Math.sin(theta), r * Math.cos(phi));
+
+                // DNA
+                const strand = i % 2 === 0 ? 1 : -1;
+                const t = (i / PARTICLE_COUNT) * Math.PI * 12;
+                const height = (i / PARTICLE_COUNT * 70) - 35;
+                shapes.dna.push(9 * Math.cos(t + (strand * Math.PI)), height, 9 * Math.sin(t + (strand * Math.PI)));
+
+                // Pyramid
+                const pyrH = (Math.random() - 0.5) * 50; 
+                const level = 1 - ((pyrH + 25) / 50); 
+                const pyrR = level * 25; 
+                const pyrT = Math.random() * Math.PI * 2;
+                shapes.pyramid.push(pyrR * Math.cos(pyrT), pyrH, pyrR * Math.sin(pyrT));
+
+                // Torus
+                const u = Math.random() * Math.PI * 2, v = Math.random() * Math.PI * 2;
+                shapes.torus.push((18 + 5 * Math.cos(v)) * Math.cos(u), (18 + 5 * Math.cos(v)) * Math.sin(u), 5 * Math.sin(v));
+
+                // Galaxy
+                const sAng = (i / PARTICLE_COUNT) * Math.PI * 8;
+                const sR = sAng * 2.5;
+                const arm = (Math.PI * 2 / 3) * (i % 3);
+                shapes.galaxy.push((sR * Math.cos(sAng + arm)) + randn(), randn(), (sR * Math.sin(sAng + arm)) + randn());
+
+                // Heart
+                let hT = Math.random() * Math.PI * 2;
+                let hx = 16 * Math.pow(Math.sin(hT), 3);
+                let hy = 13 * Math.cos(hT) - 5 * Math.cos(2*hT) - 2 * Math.cos(3*hT) - Math.cos(4*hT);
+                shapes.heart.push(hx*1.3, hy*1.3, (Math.random()-0.5)*6);
+
+                // Hourglass
+                const hgY = (Math.random() - 0.5) * 60; 
+                const hgR = Math.sqrt(Math.pow(hgY * 0.4, 2) + 2); 
+                const hgT = Math.random() * Math.PI * 2;
+                shapes.hourglass.push(hgR * Math.cos(hgT), hgY, hgR * Math.sin(hgT));
+
+                // Atom
+                if (i < PARTICLE_COUNT * 0.2) {
+                    const nR = 5;
+                    shapes.atom.push(nR * Math.sin(phi) * Math.cos(theta), nR * Math.sin(phi) * Math.sin(theta), nR * Math.cos(phi));
+                } else {
+                    const ringSelect = i % 3;
+                    const ringAng = Math.random() * Math.PI * 2;
+                    const rR = 25; 
+                    let rx = rR * Math.cos(ringAng), ry = rR * Math.sin(ringAng), rz = (Math.random()-0.5);
+                    if (ringSelect === 0) shapes.atom.push(rx, rz, ry);
+                    else if (ringSelect === 1) shapes.atom.push(rx, ry, rz);
+                    else shapes.atom.push(rz, ry, rx);
+                }
+            }
+        }
+
+        function initMediaPipe() {
+            const videoElement = document.getElementById('input_video');
+            const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+            hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.6 });
+            hands.onResults(handleHandResults);
+            
+            const cameraUtils = new Camera(videoElement, {
+                onFrame: async () => { await hands.send({image: videoElement}); },
+                width: 320, height: 240
+            });
+            cameraUtils.start();
+        }
+
+        function handleHandResults(results) {
+            const nameEl = document.getElementById('shape-name');
+            const countEl = document.getElementById('finger-count');
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const lm = results.multiHandLandmarks[0];
+                
+                // Track Hand Position (Scaled for movement)
+                const x = (0.5 - lm[8].x) * 80; 
+                const y = (0.5 - lm[8].y) * 60; 
+                // Increased lerp for snappier movement
+                handPosition.lerp(new THREE.Vector3(x, y, 0), 0.15);
+
+                const dist = (i, j) => Math.hypot(lm[i].x - lm[j].x, lm[i].y - lm[j].y);
+                const palmSize = dist(0, 5);
+                const isThumbOpen = dist(4, 17) > (palmSize * 0.9);
+                const isFingerOpen = (tip, pip) => dist(tip, 0) > dist(pip, 0);
+                
+                const index = isFingerOpen(8, 6);
+                const middle = isFingerOpen(12, 10);
+                const ring = isFingerOpen(16, 14);
+                const pinky = isFingerOpen(20, 18);
+
+                let count = 0;
+                if(isThumbOpen) count++;
+                if(index) count++;
+                if(middle) count++;
+                if(ring) count++;
+                if(pinky) count++;
+
+                countEl.innerText = count;
+
+                // --- GESTURES ---
+                if (index && pinky && !middle && !ring && !isThumbOpen) {
+                    currentShape = 'heart'; nameEl.innerText = "❤️ HEART";
+                } 
+                else if (isThumbOpen && index && !middle && !ring && !pinky) {
+                    currentShape = 'atom'; nameEl.innerText = "⚛️ ATOM";
+                }
+                else if (isThumbOpen && pinky && !index && !middle && !ring) {
+                    currentShape = 'hourglass'; nameEl.innerText = "⏳ HOURGLASS";
+                }
+                else if (count === 0) { currentShape = 'collapse'; nameEl.innerText = "⚫ BLACK HOLE"; }
+                else if (count === 1) { currentShape = 'sphere'; nameEl.innerText = "🔮 SPHERE"; }
+                else if (count === 2) { currentShape = 'dna'; nameEl.innerText = "🧬 DNA HELIX"; }
+                else if (count === 3) { currentShape = 'pyramid'; nameEl.innerText = "⚠️ PYRAMID"; }
+                else if (count === 4) { currentShape = 'torus'; nameEl.innerText = "🍩 TORUS"; }
+                else if (count === 5) { currentShape = 'galaxy'; nameEl.innerText = "🌌 GALAXY"; }
+
+            } else {
+                nameEl.innerText = "No Hand";
+            }
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            time += 0.01;
+            const positions = particles.geometry.attributes.position.array;
+            const colors = particles.geometry.attributes.color.array;
+            const target = shapes[currentShape] || shapes.sphere;
+
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                const ix = i * 3, iy = i * 3 + 1, iz = i * 3 + 2;
+                
+                // 1. Get Base Target (Local Space)
+                let tx = target[ix];
+                let ty = target[iy];
+                let tz = target[iz];
+
+                // 2. Apply Rotations (Local Space)
+                if (currentShape === 'galaxy' || currentShape === 'atom') {
+                    const c = Math.cos(time*0.5), s = Math.sin(time*0.5);
+                    const rx = tx*c - tz*s; 
+                    tz = tx*s + tz*c; 
+                    tx = rx;
+                } 
+                else if (currentShape === 'dna' || currentShape === 'hourglass') {
+                    const c = Math.cos(time), s = Math.sin(time);
+                    const rx = tx*c - tz*s; 
+                    tz = tx*s + tz*c; 
+                    tx = rx;
+                }
+
+                // 3. Apply Hand Position (World Space Translation)
+                // This ensures the WHOLE object moves to the hand
+                if (currentShape !== 'collapse') {
+                    tx += handPosition.x;
+                    ty += handPosition.y;
+                }
+
+                // 4. Update Particle Position (Lerp)
+                positions[ix] += (tx - positions[ix]) * MORPH_SPEED;
+                positions[iy] += (ty - positions[iy]) * MORPH_SPEED;
+                positions[iz] += (tz - positions[iz]) * MORPH_SPEED;
+
+                // 5. Update Color
+                const color = new THREE.Color();
+                if (currentShape === 'collapse') color.setHSL(0, 0, 0.1);
+                else if (currentShape === 'heart') color.setHSL(0.95, 1, 0.5);
+                else if (currentShape === 'hourglass') color.setHSL(0.1, 1, 0.5);
+                else if (currentShape === 'atom') color.setHSL(0.55, 1, 0.6);
+                else if (currentShape === 'pyramid') color.setHSL(0.08, 1, 0.5);
+                else color.setHSL((i / PARTICLE_COUNT) + (handPosition.x * 0.01), 0.8, 0.5);
+
+                colors[ix] = color.r; colors[iy] = color.g; colors[iz] = color.b;
+            }
+            particles.geometry.attributes.position.needsUpdate = true;
+            particles.geometry.attributes.color.needsUpdate = true;
+            particles.rotation.y = time * 0.05;
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>
